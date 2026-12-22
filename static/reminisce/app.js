@@ -198,11 +198,84 @@
     $('date-heading').textContent = new Date(`${selected}T12:00:00`).toLocaleDateString(undefined, {
       weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
     });
-    renderPhotoGallery($('view-gallery'), current.photos);
+    renderMemoryGallery(current.photos);
     $('view-text').textContent = current.text;
     $('view-text').hidden = !current.text.trim();
     $('empty-memory').hidden = Boolean(current.text.trim() || current.photos.length);
     $('edit').firstChild.textContent = current.text.trim() || current.photos.length ? 'Edit memory ' : 'Add a memory ';
+  }
+  function renderMemoryGallery(photos) {
+    const gallery = $('view-gallery');
+    gallery.replaceChildren();
+    if (!photos.length) return;
+    let active = 0;
+    const stage = document.createElement('div');
+    stage.className = 'memory-photo-stage';
+    const hero = document.createElement('button');
+    hero.type = 'button';
+    hero.className = 'memory-photo-hero';
+    const image = document.createElement('img');
+    image.alt = '';
+    hero.append(image);
+    hero.addEventListener('click', () => openLightbox(photos, active));
+    stage.append(hero);
+    gallery.append(stage);
+    if (photos.length === 1) {
+      image.src = photos[0].url;
+      hero.setAttribute('aria-label', 'Open photo 1 of 1');
+      return;
+    }
+
+    const counter = document.createElement('span');
+    counter.className = 'memory-photo-count';
+    counter.setAttribute('aria-live', 'polite');
+    const previous = document.createElement('button');
+    const next = document.createElement('button');
+    for (const [button, label, symbol, position] of [
+      [previous, 'Previous photo', '←', 'previous'],
+      [next, 'Next photo', '→', 'next'],
+    ]) {
+      button.type = 'button';
+      button.className = `memory-photo-arrow memory-photo-${position}`;
+      button.setAttribute('aria-label', label);
+      button.textContent = symbol;
+    }
+    stage.append(counter, previous, next);
+    const strip = document.createElement('div');
+    strip.className = 'memory-photo-strip';
+    strip.setAttribute('role', 'group');
+    strip.setAttribute('aria-label', 'Choose a photo');
+    const thumbnails = photos.map((photo, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'memory-photo-thumbnail';
+      button.setAttribute('aria-label', `Show photo ${index + 1} of ${photos.length}`);
+      const thumb = document.createElement('img');
+      thumb.src = photo.url;
+      thumb.alt = '';
+      button.append(thumb);
+      button.addEventListener('click', () => selectPhoto(index));
+      strip.append(button);
+      return button;
+    });
+    gallery.append(strip);
+    function selectPhoto(index) {
+      active = index;
+      image.src = photos[index].url;
+      hero.setAttribute('aria-label', `Open photo ${index + 1} of ${photos.length}`);
+      counter.textContent = `${index + 1} / ${photos.length}`;
+      previous.disabled = index === 0;
+      next.disabled = index === photos.length - 1;
+      thumbnails.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+      const button = thumbnails[index];
+      if (button.offsetLeft < strip.scrollLeft) strip.scrollLeft = button.offsetLeft;
+      else if (button.offsetLeft + button.offsetWidth > strip.scrollLeft + strip.clientWidth) {
+        strip.scrollLeft = button.offsetLeft + button.offsetWidth - strip.clientWidth;
+      }
+    }
+    previous.addEventListener('click', () => selectPhoto(active - 1));
+    next.addEventListener('click', () => selectPhoto(active + 1));
+    selectPhoto(0);
   }
   function renderPhotoGallery(gallery, photos) {
     gallery.replaceChildren();
