@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="theme-color" content="#f8f6f1">
+  <title>Reminisce | The Learning Project</title>
+  <link rel="stylesheet" href="/reminisce/style.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="/reminisce/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">r.</span><span>reminisce<span class="brand-dot">.</span></span></a>
+    <div class="top-actions">
+      <span class="private-label"><span aria-hidden="true">✦</span> YOUR PRIVATE SPACE</span>
+      <button id="reconnect" class="text-button" type="button" hidden>Reconnect Google</button>
+      <button id="signout" class="text-button" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+  <main>
+    <section id="gate" class="gate">
+      <div class="gate-art" aria-hidden="true"><span>✳</span></div>
+      <p class="eyebrow">A LITTLE SPACE JUST FOR YOU</p>
+      <h1>Keep the moments<br><em>that matter.</em></h1>
+      <p>Your days, your stories, your memories. All in one quiet place.</p>
+      <button id="signin" class="primary-button" type="button">Sign in with Google <span aria-hidden="true">↗</span></button>
+      <p class="gate-footnote">Private by nature, yours to revisit.</p>
+    </section>
+    <div id="app" class="workspace" hidden>
+      <div class="page-heading">
+        <div><p class="eyebrow"><span aria-hidden="true">✳</span> YOUR PERSONAL ARCHIVE</p><h1>A life, <em>remembered.</em></h1><p class="page-subtitle">A little collection of the moments that make up your days.</p></div>
+        <button id="today" class="today-button" type="button">Today <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="archive-layout">
+      <nav class="archive-shell" aria-label="Browse memories by year and month">
+        <p class="calendar-label">YOUR ARCHIVE</p>
+        <h2>Years</h2>
+        <div id="archive-years"></div>
+        <p id="archive-empty" class="archive-empty" hidden>No memories yet. Save one to start your archive.</p>
+      </nav>
+      <section class="calendar-shell" aria-label="Memory calendar">
+        <div class="calendar-heading">
+          <div><p class="calendar-label">YOUR MEMORIES IN</p><h2 id="month"></h2></div>
+          <div class="month-actions"><button id="previous" class="arrow-button" type="button" aria-label="Previous month">←</button><button id="next" class="arrow-button" type="button" aria-label="Next month">→</button></div>
+        </div>
+        <div class="year-picker">
+          <label for="year-select">Jump to year</label>
+          <select id="year-select"></select>
+          <form id="other-year-form" hidden>
+            <label for="other-year" class="visually-hidden">Enter a year from 1000 to 9999</label>
+            <input id="other-year" type="number" inputmode="numeric" min="1000" max="9999" step="1" placeholder="Year" required>
+            <button id="go-year" type="submit">Go</button>
+            <button id="cancel-year" type="button">Cancel</button>
+          </form>
+        </div>
+        <div class="weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+        <div id="calendar" class="calendar" aria-label="Days of the month"></div>
+        <div class="calendar-footer"><span><span class="legend-dot"></span> A day with a memory</span><span>Select a day to open it <span aria-hidden="true">↗</span></span></div>
+      </section>
+  <section id="memory-panel" class="memory-panel" aria-labelledby="date-heading">
+    <div class="dialog-top">
+      <span class="dialog-kicker">A MOMENT IN TIME</span>
+      <div class="dialog-controls"><button id="day-previous" class="arrow-button" type="button" aria-label="Previous day">←</button><button id="day-next" class="arrow-button" type="button" aria-label="Next day">→</button><button id="close" class="close-button" type="button" aria-label="Close memory">×</button></div>
+    </div>
+    <h2 id="date-heading">Select a day</h2>
+    <p id="select-day" class="panel-placeholder">Choose a date to revisit a memory or add a new one.</p>
+    <div id="memory-content" hidden>
+    <div id="memory-view">
+      <div id="view-gallery" class="view-gallery"></div>
+      <p id="view-text" class="memory-text"></p>
+      <div id="empty-memory" class="empty-memory" hidden><span aria-hidden="true">✳</span><h3>A blank page, just for you.</h3><p>Give this day a little something to remember.</p></div>
+      <button id="edit" class="primary-button" type="button">Edit memory <span aria-hidden="true">↗</span></button>
+    </div>
+    <div id="memory-editor" hidden>
+      <label for="entry">Your journal <span class="hint">Markdown supported</span></label>
+      <textarea id="entry" placeholder="What would you like to remember?"></textarea>
+      <div class="upload-row"><label for="photos" class="upload-label">+ Add photos</label><input id="photos" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple><span class="hint">Choose multiple photos · JPEG, PNG, WebP or GIF · up to 10 MB each</span></div>
+      <div id="gallery" class="edit-gallery"></div>
+      <div class="editor-actions"><button id="save" class="primary-button" type="button">Save memory <span aria-hidden="true">✓</span></button><button id="cancel-edit" class="text-button" type="button">Cancel</button></div>
+    </div>
+    </div>
+    <p id="dialog-status" role="status" aria-live="polite"></p>
+  </section>
+      </div>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+  <div id="processing-overlay" class="processing-overlay" aria-hidden="true">
+    <div class="processing-card"><span class="processing-spinner"></span><span id="processing-message"></span></div>
+  </div>
+  <p id="processing-announcement" class="visually-hidden" role="status" aria-live="polite"></p>
+  <dialog id="lightbox" class="lightbox" aria-label="Memory photo viewer">
+    <div class="lightbox-header">
+      <span id="lightbox-count" aria-live="polite"></span>
+      <button id="lightbox-close" class="lightbox-button" type="button" aria-label="Close photo viewer" autofocus>×</button>
+    </div>
+    <div class="lightbox-stage"><img id="lightbox-image" alt=""></div>
+    <div class="lightbox-controls">
+      <button id="photo-previous" class="lightbox-button" type="button" aria-label="Previous photo">←</button>
+      <button id="photo-next" class="lightbox-button" type="button" aria-label="Next photo">→</button>
+    </div>
+  </dialog>
+</body>
+</html>

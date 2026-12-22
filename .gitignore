@@ -4,6 +4,8 @@ node_modules/
 screenshots/
 .DS_Store
 *.md~
+# Local Reminisce deployment configuration
+/wrangler.jsonc
 
 public/*
 # The publish-landing-pages workflow (in the chatbot repo) intentionally
