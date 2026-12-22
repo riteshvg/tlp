@@ -85,6 +85,12 @@ canonifyurls = true
   name = "Tools"
   pre = "<i class=\"sidebar-button-icon fas fa-lg fa-anchor\" aria-hidden=\"true\"></i>"
   url = "/tools"
+[[menu.main]]
+  weight = 4
+  identifier = "reminisce"
+  name = "Reminisce"
+  pre = "<i class=\"sidebar-button-icon fas fa-lg fa-calendar\" aria-hidden=\"true\"></i>"
+  url = "/reminisce/"
 # [[menu.main]]
 #   weight = 4
 #   identifier = "ai hub"

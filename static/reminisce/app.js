@@ -1,0 +1,467 @@
+(() => {
+  'use strict';
+  const clientId = '668026713538-k01pdeb0ijmqmiqqrqra65jme34jua3v.apps.googleusercontent.com';
+  const $ = (id) => document.getElementById(id);
+  const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  let month = localDate(new Date()).slice(0, 7);
+  let selected = '';
+  let token = '';
+  let entries = new Map();
+  let archiveMonths = [];
+  let current = { text: '', photos: [] };
+  let draftPhotos = [];
+  let dirty = false;
+  let busy = false;
+  let photoIndex = 0;
+
+  function status(message) {
+    $('status').textContent = message;
+    $('dialog-status').textContent = message;
+  }
+  function setBusy(value, message = 'Loading memories…') {
+    busy = value;
+    $('processing-message').textContent = value ? message : '';
+    $('processing-announcement').textContent = value ? message : $('status').textContent;
+    $('processing-overlay').classList.toggle('is-visible', value);
+    document.querySelector('main').inert = value;
+    document.querySelector('main').setAttribute('aria-busy', String(value));
+    document.querySelector('.topbar').inert = value;
+    for (const id of ['signin', 'reconnect', 'signout', 'previous', 'next', 'today', 'year-select', 'other-year', 'go-year', 'cancel-year', 'day-previous', 'day-next', 'close', 'edit', 'cancel-edit', 'entry', 'photos', 'save']) $(id).disabled = value;
+    $('calendar').querySelectorAll('button').forEach((button) => { button.disabled = value; });
+    $('archive-years').querySelectorAll('button').forEach((button) => { button.disabled = value; });
+  }
+  function revokePhotos(photos) { photos.forEach((photo) => URL.revokeObjectURL(photo.url)); }
+  function discardDraft() {
+    const saved = new Set(current.photos.map((photo) => photo.url));
+    revokePhotos(draftPhotos.filter((photo) => !saved.has(photo.url)));
+    draftPhotos = [];
+    dirty = false;
+    $('memory-editor').hidden = true;
+    $('memory-view').hidden = false;
+  }
+  function canDiscard() { return !dirty || confirm('Discard unsaved changes?'); }
+  async function api(body) {
+    const response = await fetch('/reminisce/api', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+    return data;
+  }
+  async function photoBlob(date, id, signal) {
+    const response = await fetch(`/reminisce/api/photos/${date}/${id}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal,
+    });
+    if (!response.ok) throw new Error('Unable to load a photo. Try reconnecting Google.');
+    return response.blob();
+  }
+  function renderCalendar() {
+    const [year, m] = month.split('-').map(Number);
+    $('month').textContent = new Date(year, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const calendar = $('calendar');
+    calendar.replaceChildren();
+    const first = new Date(year, m - 1, 1).getDay();
+    for (let i = 0; i < first; i++) {
+      const blank = document.createElement('span');
+      blank.className = 'calendar-blank';
+      blank.setAttribute('aria-hidden', 'true');
+      calendar.append(blank);
+    }
+    const count = new Date(year, m, 0).getDate();
+    const today = localDate(new Date());
+    for (let day = 1; day <= count; day++) {
+      const date = `${month}-${String(day).padStart(2, '0')}`;
+      const entry = entries.get(date);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'day';
+      button.dataset.date = date;
+      button.disabled = busy;
+      button.setAttribute('aria-label', `${date}${entry ? ', has a memory' : ', add a memory'}`);
+      button.setAttribute('aria-pressed', String(date === selected));
+      if (date === today) { button.classList.add('is-today'); button.setAttribute('aria-current', 'date'); }
+      if (date === selected) button.classList.add('is-selected');
+      const number = document.createElement('span');
+      number.className = 'day-number';
+      number.textContent = day;
+      const marker = document.createElement('span');
+      marker.className = 'day-marker';
+      if (entry) {
+        const dot = document.createElement('span');
+        dot.className = 'entry-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        marker.append(dot);
+      }
+      button.append(number, marker);
+      button.addEventListener('click', () => openDate(date));
+      calendar.append(button);
+    }
+  }
+  async function fetchMonth(target) {
+    const result = await api({ action: 'list', month: target });
+    return new Map(result.dates.map((date) => [date, true]));
+  }
+  function updateArchiveSelection() {
+    $('archive-years').querySelectorAll('button').forEach((button) => {
+      if (button.dataset.month === month) button.setAttribute('aria-current', 'date');
+      else button.removeAttribute('aria-current');
+    });
+  }
+  function renderArchive(openYear) {
+    const container = $('archive-years');
+    const expanded = new Set([...container.querySelectorAll('details[open]')].map((item) => item.dataset.year));
+    if (openYear) expanded.add(openYear);
+    if (!container.childElementCount && archiveMonths.length) {
+      const currentYear = month.slice(0, 4);
+      expanded.add(archiveMonths.some((item) => item.startsWith(currentYear)) ? currentYear : archiveMonths[0].slice(0, 4));
+    }
+    container.replaceChildren();
+    $('archive-empty').hidden = archiveMonths.length > 0;
+    for (const year of [...new Set(archiveMonths.map((item) => item.slice(0, 4)))]) {
+      const group = document.createElement('details');
+      group.className = 'archive-year';
+      group.dataset.year = year;
+      group.open = expanded.has(year);
+      const heading = document.createElement('summary');
+      heading.textContent = year;
+      group.append(heading);
+      for (const item of archiveMonths.filter((value) => value.startsWith(year))) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'archive-month';
+        button.dataset.month = item;
+        button.disabled = busy;
+        const [yearNumber, monthNumber] = item.split('-').map(Number);
+        button.textContent = new Date(yearNumber, monthNumber - 1, 1).toLocaleDateString(undefined, { month: 'long' });
+        button.addEventListener('click', () => openDate(`${item}-01`, { firstMemory: true }));
+        group.append(button);
+      }
+      container.append(group);
+    }
+    updateArchiveSelection();
+  }
+  function showMonth(target, nextEntries) {
+    month = target;
+    entries = nextEntries;
+    renderCalendar();
+    updateArchiveSelection();
+    syncYearPicker();
+    $('other-year-form').hidden = true;
+  }
+  function syncYearPicker() {
+    const picker = $('year-select');
+    const currentYear = Number(month.slice(0, 4));
+    const years = new Set([currentYear]);
+    for (let year = 1900; year <= new Date().getFullYear() + 10; year++) years.add(year);
+    for (const item of archiveMonths) years.add(Number(item.slice(0, 4)));
+    picker.replaceChildren();
+    for (const year of [...years].filter((value) => value >= 1000 && value <= 9999).sort((a, b) => b - a)) {
+      const option = document.createElement('option');
+      option.value = String(year);
+      option.textContent = String(year);
+      picker.append(option);
+    }
+    const other = document.createElement('option');
+    other.value = 'other';
+    other.textContent = 'Enter another year…';
+    picker.append(other);
+    picker.value = String(currentYear);
+  }
+  async function jumpToYear(year) {
+    const monthNumber = Number(month.slice(5));
+    const day = selected ? Number(selected.slice(-2)) : 1;
+    const lastDay = new Date(year, monthNumber, 0).getDate();
+    const date = `${year}-${month.slice(5)}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+    const opened = await openDate(date, { openSheet: false });
+    syncYearPicker();
+    if (opened) $('other-year-form').hidden = true;
+  }
+  function moveMonth(offset) {
+    if (busy) return;
+    const [year, m] = month.split('-').map(Number);
+    const first = new Date(year, m - 1 + offset, 1);
+    const day = selected ? Number(selected.slice(-2)) : 1;
+    first.setDate(Math.min(day, new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()));
+    openDate(localDate(first), { openSheet: false });
+  }
+  function renderView() {
+    $('date-heading').textContent = new Date(`${selected}T12:00:00`).toLocaleDateString(undefined, {
+      weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+    });
+    const gallery = $('view-gallery');
+    gallery.replaceChildren();
+    current.photos.forEach((photo, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'view-photo';
+      button.setAttribute('aria-label', `Open photo ${index + 1} of ${current.photos.length}`);
+      const image = document.createElement('img');
+      image.src = photo.url;
+      image.alt = '';
+      button.append(image);
+      button.addEventListener('click', () => openLightbox(index));
+      gallery.append(button);
+    });
+    $('view-text').textContent = current.text;
+    $('view-text').hidden = !current.text.trim();
+    $('empty-memory').hidden = Boolean(current.text.trim() || current.photos.length);
+    $('edit').firstChild.textContent = current.text.trim() || current.photos.length ? 'Edit memory ' : 'Add a memory ';
+  }
+  function showLightboxPhoto() {
+    $('lightbox-image').src = current.photos[photoIndex].url;
+    $('lightbox-image').alt = `Memory photo ${photoIndex + 1} of ${current.photos.length}`;
+    $('lightbox-count').textContent = `${photoIndex + 1} / ${current.photos.length}`;
+    $('photo-previous').disabled = photoIndex === 0;
+    $('photo-next').disabled = photoIndex === current.photos.length - 1;
+  }
+  function openLightbox(index) {
+    photoIndex = index;
+    showLightboxPhoto();
+    $('lightbox').showModal();
+  }
+  function movePhoto(offset) {
+    const next = photoIndex + offset;
+    if (next < 0 || next >= current.photos.length) return;
+    photoIndex = next;
+    showLightboxPhoto();
+  }
+  function renderEditor() {
+    const gallery = $('gallery');
+    gallery.replaceChildren();
+    draftPhotos.forEach((photo) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'photo';
+      const image = document.createElement('img');
+      image.src = photo.url;
+      image.alt = 'Memory photo';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove photo from entry');
+      remove.addEventListener('click', () => {
+        if (busy) return;
+        draftPhotos = draftPhotos.filter((item) => item.id !== photo.id);
+        if (!current.photos.some((item) => item.url === photo.url)) URL.revokeObjectURL(photo.url);
+        dirty = true;
+        renderEditor();
+      });
+      wrapper.append(image, remove);
+      gallery.append(wrapper);
+    });
+  }
+  async function fetchEntry(date) {
+    const result = await api({ action: 'get', date });
+    const photos = [];
+    try {
+      for (const id of result.photos) photos.push({ id, url: URL.createObjectURL(await photoBlob(date, id)) });
+      return { text: result.text, photos };
+    } catch (error) { revokePhotos(photos); throw error; }
+  }
+  async function openDate(date, { openSheet = true, firstMemory = false } = {}) {
+    if (busy || !canDiscard()) return false;
+    setBusy(true, 'Loading your memories…');
+    try {
+      const target = date.slice(0, 7);
+      const nextEntries = target === month ? null : await fetchMonth(target);
+      if (firstMemory) date = [...(nextEntries || entries).keys()].sort().at(-1) || date;
+      const entry = await fetchEntry(date);
+      discardDraft();
+      revokePhotos(current.photos);
+      current = entry;
+      selected = date;
+      if (nextEntries) showMonth(target, nextEntries);
+      else renderCalendar();
+      renderView();
+      $('select-day').hidden = true;
+      $('memory-content').hidden = false;
+      if (openSheet) $('memory-panel').classList.add('is-open');
+      status('');
+      return true;
+    } catch (error) { status(error.message); return false; }
+    finally { setBusy(false); }
+  }
+  function moveDay(offset) {
+    if (!selected) return;
+    const date = new Date(`${selected}T12:00:00`);
+    date.setDate(date.getDate() + offset);
+    openDate(localDate(date));
+  }
+  function closeMemory() {
+    if (busy || !canDiscard()) return;
+    discardDraft();
+    $('memory-panel').classList.remove('is-open');
+    $('calendar').querySelector(`[data-date="${selected}"]`)?.focus();
+  }
+  function signIn() {
+    if (token && !canDiscard()) return;
+    if (!window.google?.accounts?.oauth2) { status('Google Sign-In is still loading. Please try again.'); return; }
+    const client = google.accounts.oauth2.initTokenClient({
+      client_id: clientId,
+      scope: 'openid email profile',
+      callback: async (response) => {
+        if (response.error) { status(response.error_description || response.error); return; }
+        token = response.access_token;
+        setBusy(true, 'Loading your memories…');
+        try {
+          const today = localDate(new Date());
+          const targetMonth = today.slice(0, 7);
+          const archive = await api({ action: 'archive' });
+          const nextEntries = await fetchMonth(targetMonth);
+          const entry = await fetchEntry(today);
+          discardDraft();
+          revokePhotos(current.photos);
+          current = entry;
+          selected = today;
+          archiveMonths = archive.months;
+          showMonth(targetMonth, nextEntries);
+          renderArchive();
+          renderView();
+          $('select-day').hidden = true;
+          $('memory-content').hidden = false;
+          $('gate').hidden = true;
+          $('app').hidden = false;
+          $('signout').hidden = false;
+          $('reconnect').hidden = false;
+          status('');
+        } catch (error) { token = ''; status(error.message); }
+        finally { setBusy(false); }
+      },
+      error_callback: () => status('Google sign-in was cancelled or failed.'),
+    });
+    client.requestAccessToken({ prompt: 'select_account' });
+  }
+  $('signin').addEventListener('click', signIn);
+  $('reconnect').addEventListener('click', signIn);
+  $('signout').addEventListener('click', () => {
+    if (!canDiscard()) return;
+    if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
+    token = '';
+    discardDraft();
+    revokePhotos(current.photos);
+    current = { text: '', photos: [] };
+    entries = new Map();
+    archiveMonths = [];
+    $('archive-years').replaceChildren();
+    $('archive-empty').hidden = true;
+    selected = '';
+    $('memory-panel').classList.remove('is-open');
+    $('select-day').hidden = false;
+    $('memory-content').hidden = true;
+    $('calendar').replaceChildren();
+    $('entry').value = '';
+    $('gallery').replaceChildren();
+    $('view-gallery').replaceChildren();
+    $('view-text').textContent = '';
+    $('app').hidden = true;
+    $('signout').hidden = true;
+    $('reconnect').hidden = true;
+    $('gate').hidden = false;
+    status('Signed out.');
+  });
+  $('previous').addEventListener('click', () => moveMonth(-1));
+  $('next').addEventListener('click', () => moveMonth(1));
+  $('year-select').addEventListener('change', (event) => {
+    if (event.target.value === 'other') {
+      $('other-year-form').hidden = false;
+      $('other-year').focus();
+      return;
+    }
+    const year = Number(event.target.value);
+    event.target.value = month.slice(0, 4);
+    $('other-year-form').hidden = true;
+    jumpToYear(year);
+  });
+  $('other-year-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!$('other-year').reportValidity()) return;
+    jumpToYear(Number($('other-year').value));
+  });
+  $('cancel-year').addEventListener('click', () => {
+    $('other-year-form').hidden = true;
+    syncYearPicker();
+    $('year-select').focus();
+  });
+  $('today').addEventListener('click', () => openDate(localDate(new Date())));
+  $('day-previous').addEventListener('click', () => moveDay(-1));
+  $('day-next').addEventListener('click', () => moveDay(1));
+  $('close').addEventListener('click', closeMemory);
+  $('lightbox-close').addEventListener('click', () => $('lightbox').close());
+  $('photo-previous').addEventListener('click', () => movePhoto(-1));
+  $('photo-next').addEventListener('click', () => movePhoto(1));
+  $('lightbox').addEventListener('close', () => $('lightbox-image').removeAttribute('src'));
+  $('lightbox').addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      movePhoto(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if ($('lightbox').open) return;
+    if (event.key === 'Escape' && $('memory-panel').classList.contains('is-open') && window.matchMedia('(max-width: 760px)').matches) closeMemory();
+  });
+  $('edit').addEventListener('click', () => {
+    draftPhotos = [...current.photos];
+    $('entry').value = current.text;
+    $('memory-view').hidden = true;
+    $('memory-editor').hidden = false;
+    renderEditor();
+    $('entry').focus();
+  });
+  $('cancel-edit').addEventListener('click', () => { if (canDiscard()) discardDraft(); });
+  $('entry').addEventListener('input', () => { dirty = true; });
+  $('photos').addEventListener('change', async (event) => {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    if (!files.length) return;
+    setBusy(true, 'Uploading photos…');
+    let uploaded = 0;
+    try {
+      if (draftPhotos.length + files.length > 100) throw new Error('A memory can contain at most 100 photos.');
+      if (files.some((file) => !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type) || file.size === 0 || file.size > 10 * 1024 * 1024)) {
+        throw new Error('Choose non-empty JPEG, PNG, WebP or GIF photos up to 10 MB each.');
+      }
+      for (const file of files) {
+        const id = crypto.randomUUID();
+        const response = await fetch(`/reminisce/api/photos/${selected}/${id}`, {
+          method: 'PUT', headers: { 'Content-Type': file.type, Authorization: `Bearer ${token}` }, body: file,
+        });
+        if (!response.ok) throw new Error('Photo upload failed.');
+        draftPhotos.push({ id, url: URL.createObjectURL(file) });
+        uploaded++;
+        dirty = true;
+        renderEditor();
+      }
+      status('Photos added. Save the memory to keep them.');
+    } catch (error) { status(uploaded ? `${error.message} ${uploaded} photo${uploaded === 1 ? '' : 's'} added; save to keep them.` : error.message); }
+    finally { setBusy(false); }
+  });
+  $('save').addEventListener('click', async () => {
+    setBusy(true, 'Saving memory…');
+    try {
+      const text = $('entry').value;
+      await api({ action: 'save', date: selected, text, photos: draftPhotos.map((photo) => photo.id) });
+      const kept = new Set(draftPhotos.map((photo) => photo.url));
+      revokePhotos(current.photos.filter((photo) => !kept.has(photo.url)));
+      current = { text, photos: [...draftPhotos] };
+      draftPhotos = [];
+      dirty = false;
+      $('memory-editor').hidden = true;
+      $('memory-view').hidden = false;
+      entries.set(selected, true);
+      if (!archiveMonths.includes(month)) {
+        archiveMonths.push(month);
+        archiveMonths.sort().reverse();
+        renderArchive(month.slice(0, 4));
+      }
+      renderView();
+      renderCalendar();
+      status('Memory saved.');
+    } catch (error) { status(error.message); }
+    finally { setBusy(false); }
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (dirty || busy) { event.preventDefault(); event.returnValue = ''; }
+  });
+})();
