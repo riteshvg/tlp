@@ -142,3 +142,80 @@ test('writes, reads and lists dated entries through the federated SDK handler', 
   const secondPreview = await worker.fetch(api({ action: 'list', month: '2026-12', includeEntries: true }), localEnv);
   assert.deepEqual((await secondPreview.json()).entries[1], { date: '2026-12-22', text: 'a'.repeat(240), photo: null });
 });
+
+test('letters remain owner-only, separate from dated memories, and preserve creation time', async () => {
+    const entries = new Map([['entries/2021-01-02.json', JSON.stringify({ text: 'Memory', photos: [] })]]);
+    const photos = new Map();
+    let calls = 0;
+    const binding = {
+      async handle(request) {
+        calls++;
+        const key = decodeURIComponent(request.path.slice(1));
+        if (request.method === 'PUT') {
+          entries.set(key, String(request.body));
+          return { response: { statusCode: 200, headers: {}, body: Readable.from([]) } };
+        }
+        if (request.method === 'GET' && request.query?.['list-type']) {
+          const content = [...entries.keys()].filter((item) => item.startsWith(request.query.prefix)).map((item) => `<Contents><Key>${item}</Key></Contents>`).join('');
+          return { response: { statusCode: 200, headers: {}, body: Readable.from([`<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">${content}<IsTruncated>false</IsTruncated></ListBucketResult>`]) } };
+        }
+        if (request.method === 'GET' && entries.has(key)) {
+          return { response: { statusCode: 200, headers: {}, body: Readable.from([entries.get(key)]) } };
+        }
+        return { response: { statusCode: 404, headers: {}, body: Readable.from(['<Error><Code>NoSuchKey</Code></Error>']) } };
+      },
+      async fetch(url, init) {
+        calls++;
+        const key = new URL(url).pathname;
+        if (init?.method === 'PUT') {
+          photos.set(key, await new Response(init.body).text());
+          return new Response(null, { status: 200 });
+        }
+        return photos.has(key) ? new Response(photos.get(key), { headers: { 'Content-Type': 'image/png' } }) : new Response(null, { status: 404 });
+      },
+    };
+    const localEnv = { ...env, REMINISCE_AWS: binding };
+    const id = '12345678-1234-4123-8123-123456789abc';
+    const photo = '22345678-1234-4123-8123-123456789abc';
+    const otherId = '32345678-1234-4123-8123-123456789abc';
+    const body = { action: 'letter-save', id, title: 'For you', text: 'A letter', links: ['https://example.test/a'], photos: [photo] };
+    assert.equal((await worker.fetch(api(body, ''), localEnv)).status, 401);
+    user = { email: 'other@example.test', email_verified: true };
+    assert.equal((await worker.fetch(api(body), localEnv)).status, 401);
+    user = { email: 'owner@example.test', email_verified: true };
+    assert.equal(calls, 0);
+    for (const invalid of [
+      { ...body, id: '../other' },
+      { ...body, links: ['javascript:alert(1)'] },
+      { ...body, links: ['https://example.test', 'not a URL'] },
+      { ...body, photos: ['../other'] },
+      { ...body, title: 'x'.repeat(201) },
+    ]) assert.equal((await worker.fetch(api(invalid), localEnv)).status, 400);
+    assert.equal(calls, 0);
+    assert.equal((await worker.fetch(api({ action: 'letter-get', id }), localEnv)).status, 404);
+    const savedResponse = await worker.fetch(api(body), localEnv);
+    assert.equal(savedResponse.status, 200);
+    assert.equal(savedResponse.headers.get('Cache-Control'), 'no-store');
+    assert.equal(savedResponse.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+    const saved = await savedResponse.json();
+    assert.equal(saved.id, id);
+    const updated = await (await worker.fetch(api({ ...body, title: 'Updated', text: 'More words' }), localEnv)).json();
+    assert.equal(updated.createdAt, saved.createdAt);
+    assert.equal(updated.title, 'Updated');
+    assert.deepEqual(await (await worker.fetch(api({ action: 'letter-get', id }), localEnv)).json(), updated);
+    const listed = await (await worker.fetch(api({ action: 'letters-list' }), localEnv)).json();
+    assert.deepEqual(listed.letters, [{ id, title: 'Updated', createdAt: saved.createdAt, updatedAt: updated.updatedAt }]);
+    assert.deepEqual(await (await worker.fetch(api({ action: 'archive' }), localEnv)).json(), { months: ['2021-01'] });
+
+    const url = `https://thelearningproject.in/reminisce/api/letter-photos/${id}/${photo}`;
+    assert.equal((await worker.fetch(new Request(url), localEnv)).status, 401);
+    const upload = new Request(url, { method: 'PUT', headers: { Authorization: 'Bearer test-token', 'Content-Type': 'image/png', 'Content-Length': '5' }, body: 'photo' });
+    assert.equal((await worker.fetch(upload, localEnv)).status, 200);
+    assert.equal(photos.get(`/photos/letters/${id}/${photo}`), 'photo');
+    const download = await worker.fetch(new Request(url, { headers: { Authorization: 'Bearer test-token' } }), localEnv);
+    assert.equal(await download.text(), 'photo');
+    assert.equal(download.headers.get('Cache-Control'), 'no-store');
+    assert.equal(download.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+    const differentLetter = `https://thelearningproject.in/reminisce/api/letter-photos/${otherId}/${photo}`;
+    assert.equal((await worker.fetch(new Request(differentLetter, { headers: { Authorization: 'Bearer test-token' } }), localEnv)).status, 404);
+});

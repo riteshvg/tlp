@@ -11,12 +11,19 @@
   let current = { text: '', photos: [] };
   let draftPhotos = [];
   let dirty = false;
+  let letterDirty = false;
+  let letterCurrent = null;
+  let letterDraftId = '';
+  let letterDraftPhotos = [];
+  let letters = [];
   let busy = false;
   let photoIndex = 0;
+  let lightboxPhotos = [];
 
   function status(message) {
     $('status').textContent = message;
     $('dialog-status').textContent = message;
+    $('letter-status').textContent = message;
   }
   function setBusy(value, message = 'Loading memories…') {
     busy = value;
@@ -39,7 +46,7 @@
     $('memory-editor').hidden = true;
     $('memory-view').hidden = false;
   }
-  function canDiscard() { return !dirty || confirm('Discard unsaved changes?'); }
+  function canDiscard() { return !(dirty || letterDirty) || confirm('Discard unsaved changes?'); }
   async function api(body) {
     const response = await fetch('/reminisce/api', {
       method: 'POST',
@@ -50,8 +57,9 @@
     if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
     return data;
   }
-  async function photoBlob(date, id, signal) {
-    const response = await fetch(`/reminisce/api/photos/${date}/${id}`, {
+  async function photoBlob(scope, id, signal, letter = false) {
+    const type = letter ? 'letter-photos' : 'photos';
+    const response = await fetch(`/reminisce/api/${type}/${scope}/${id}`, {
       headers: { Authorization: `Bearer ${token}` }, signal,
     });
     if (!response.ok) throw new Error('Unable to load a photo. Try reconnecting Google.');
@@ -190,47 +198,56 @@
     $('date-heading').textContent = new Date(`${selected}T12:00:00`).toLocaleDateString(undefined, {
       weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
     });
-    const gallery = $('view-gallery');
-    gallery.replaceChildren();
-    current.photos.forEach((photo, index) => {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'view-photo';
-      button.setAttribute('aria-label', `Open photo ${index + 1} of ${current.photos.length}`);
-      const image = document.createElement('img');
-      image.src = photo.url;
-      image.alt = '';
-      button.append(image);
-      button.addEventListener('click', () => openLightbox(index));
-      gallery.append(button);
-    });
+    renderPhotoGallery($('view-gallery'), current.photos);
     $('view-text').textContent = current.text;
     $('view-text').hidden = !current.text.trim();
     $('empty-memory').hidden = Boolean(current.text.trim() || current.photos.length);
     $('edit').firstChild.textContent = current.text.trim() || current.photos.length ? 'Edit memory ' : 'Add a memory ';
   }
-  function showLightboxPhoto() {
-    $('lightbox-image').src = current.photos[photoIndex].url;
-    $('lightbox-image').alt = `Memory photo ${photoIndex + 1} of ${current.photos.length}`;
-    $('lightbox-count').textContent = `${photoIndex + 1} / ${current.photos.length}`;
-    $('photo-previous').disabled = photoIndex === 0;
-    $('photo-next').disabled = photoIndex === current.photos.length - 1;
+  function renderPhotoGallery(gallery, photos) {
+    gallery.replaceChildren();
+    photos.forEach((photo, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'view-photo';
+      button.setAttribute('aria-label', `Open photo ${index + 1} of ${photos.length}`);
+      const image = document.createElement('img');
+      image.src = photo.url;
+      image.alt = '';
+      button.append(image);
+      button.addEventListener('click', () => openLightbox(photos, index));
+      gallery.append(button);
+    });
   }
-  function openLightbox(index) {
+  function showLightboxPhoto() {
+    $('lightbox-image').src = lightboxPhotos[photoIndex].url;
+    $('lightbox-image').alt = `Photo ${photoIndex + 1} of ${lightboxPhotos.length}`;
+    $('lightbox-count').textContent = `${photoIndex + 1} / ${lightboxPhotos.length}`;
+    $('photo-previous').disabled = photoIndex === 0;
+    $('photo-next').disabled = photoIndex === lightboxPhotos.length - 1;
+  }
+  function openLightbox(photos, index) {
+    lightboxPhotos = photos;
     photoIndex = index;
     showLightboxPhoto();
     $('lightbox').showModal();
   }
   function movePhoto(offset) {
     const next = photoIndex + offset;
-    if (next < 0 || next >= current.photos.length) return;
+    if (next < 0 || next >= lightboxPhotos.length) return;
     photoIndex = next;
     showLightboxPhoto();
   }
   function renderEditor() {
-    const gallery = $('gallery');
+    renderEditablePhotos($('gallery'), draftPhotos, current.photos, (photo) => {
+      draftPhotos = draftPhotos.filter((item) => item.id !== photo.id);
+      dirty = true;
+      renderEditor();
+    });
+  }
+  function renderEditablePhotos(gallery, photos, savedPhotos, onRemove) {
     gallery.replaceChildren();
-    draftPhotos.forEach((photo) => {
+    photos.forEach((photo) => {
       const wrapper = document.createElement('div');
       wrapper.className = 'photo';
       const image = document.createElement('img');
@@ -242,10 +259,8 @@
       remove.setAttribute('aria-label', 'Remove photo from entry');
       remove.addEventListener('click', () => {
         if (busy) return;
-        draftPhotos = draftPhotos.filter((item) => item.id !== photo.id);
-        if (!current.photos.some((item) => item.url === photo.url)) URL.revokeObjectURL(photo.url);
-        dirty = true;
-        renderEditor();
+        if (!savedPhotos.some((item) => item.url === photo.url)) URL.revokeObjectURL(photo.url);
+        onRemove(photo);
       });
       wrapper.append(image, remove);
       gallery.append(wrapper);
@@ -294,6 +309,131 @@
     $('memory-panel').classList.remove('is-open');
     $('calendar').querySelector(`[data-date="${selected}"]`)?.focus();
   }
+  function discardLetterDraft() {
+    const saved = new Set((letterCurrent?.photos || []).map((photo) => photo.url));
+    revokePhotos(letterDraftPhotos.filter((photo) => !saved.has(photo.url)));
+    letterDraftPhotos = [];
+    letterDraftId = '';
+    letterDirty = false;
+    $('letter-editor').hidden = true;
+    $('letter-view').hidden = false;
+    $('letter-content').hidden = !letterCurrent;
+    $('letter-placeholder').hidden = Boolean(letterCurrent);
+  }
+  function resetLetters() {
+    discardLetterDraft();
+    revokePhotos(letterCurrent?.photos || []);
+    letterCurrent = null;
+    letters = [];
+    $('letters-list').replaceChildren();
+    $('letter-view-gallery').replaceChildren();
+    $('letter-gallery').replaceChildren();
+    $('letter-heading').textContent = '';
+    $('letter-date').textContent = '';
+    $('letter-view-text').textContent = '';
+    $('letter-view-links').replaceChildren();
+    $('letter-title').value = '';
+    $('letter-text').value = '';
+    $('letter-links').value = '';
+    $('letter-content').hidden = true;
+    $('letter-placeholder').hidden = false;
+    $('letters-area').hidden = true;
+    $('memories-area').hidden = false;
+    $('memories-tab').setAttribute('aria-pressed', 'true');
+    $('letters-tab').setAttribute('aria-pressed', 'false');
+  }
+  function renderLettersList() {
+    const list = $('letters-list');
+    list.replaceChildren();
+    $('letters-empty').hidden = letters.length > 0;
+    for (const letter of letters) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'letter-list-item';
+      if (letter.id === letterCurrent?.id) button.setAttribute('aria-current', 'true');
+      const title = document.createElement('span');
+      title.className = 'letter-list-title';
+      title.textContent = letter.title.trim() || 'Untitled letter';
+      const date = document.createElement('span');
+      date.className = 'letter-list-date';
+      date.textContent = new Date(letter.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+      button.append(title, date);
+      button.addEventListener('click', () => openLetter(letter.id));
+      list.append(button);
+    }
+  }
+  function renderLetter() {
+    $('letter-heading').textContent = letterCurrent.title.trim() || 'Untitled letter';
+    $('letter-date').textContent = new Date(letterCurrent.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+    $('letter-view-text').textContent = letterCurrent.text;
+    $('letter-view-text').hidden = !letterCurrent.text.trim();
+    renderPhotoGallery($('letter-view-gallery'), letterCurrent.photos);
+    const links = $('letter-view-links');
+    links.replaceChildren();
+    if (letterCurrent.links.length) {
+      const heading = document.createElement('h3');
+      heading.textContent = 'Links';
+      const list = document.createElement('ul');
+      list.className = 'letter-links';
+      for (const url of letterCurrent.links) {
+        const item = document.createElement('li');
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.textContent = url;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        item.append(anchor);
+        list.append(item);
+      }
+      links.append(heading, list);
+    }
+    $('letter-placeholder').hidden = true;
+    $('letter-content').hidden = false;
+    $('letter-editor').hidden = true;
+    $('letter-view').hidden = false;
+    renderLettersList();
+  }
+  function renderLetterEditor() {
+    renderEditablePhotos($('letter-gallery'), letterDraftPhotos, letterCurrent?.photos || [], (photo) => {
+      letterDraftPhotos = letterDraftPhotos.filter((item) => item.id !== photo.id);
+      letterDirty = true;
+      renderLetterEditor();
+    });
+  }
+  async function openLetter(id) {
+    if (busy || !canDiscard()) return;
+    setBusy(true, 'Loading your letter…');
+    const photos = [];
+    try {
+      const letter = await api({ action: 'letter-get', id });
+      for (const photo of letter.photos) photos.push({ id: photo, url: URL.createObjectURL(await photoBlob(id, photo, undefined, true)) });
+      discardLetterDraft();
+      revokePhotos(letterCurrent?.photos || []);
+      letterCurrent = { ...letter, photos };
+      renderLetter();
+      status('');
+    } catch (error) {
+      revokePhotos(photos);
+      status(error.message);
+    } finally { setBusy(false); }
+  }
+  async function showLetters() {
+    if (busy || !canDiscard()) return;
+    setBusy(true, 'Loading your letters…');
+    try {
+      const result = await api({ action: 'letters-list' });
+      discardDraft();
+      discardLetterDraft();
+      letters = result.letters;
+      renderLettersList();
+      $('memories-area').hidden = true;
+      $('letters-area').hidden = false;
+      $('memories-tab').setAttribute('aria-pressed', 'false');
+      $('letters-tab').setAttribute('aria-pressed', 'true');
+      status('');
+    } catch (error) { status(error.message); }
+    finally { setBusy(false); }
+  }
   function signIn() {
     if (token && !canDiscard()) return;
     if (!window.google?.accounts?.oauth2) { status('Google Sign-In is still loading. Please try again.'); return; }
@@ -311,6 +451,7 @@
           const nextEntries = await fetchMonth(targetMonth);
           const entry = await fetchEntry(today);
           discardDraft();
+          resetLetters();
           revokePhotos(current.photos);
           current = entry;
           selected = today;
@@ -334,11 +475,84 @@
   }
   $('signin').addEventListener('click', signIn);
   $('reconnect').addEventListener('click', signIn);
+  $('letters-tab').addEventListener('click', () => { if ($('letters-area').hidden) showLetters(); });
+  $('memories-tab').addEventListener('click', () => {
+    if (!$('memories-area').hidden || busy || !canDiscard()) return;
+    discardLetterDraft();
+    $('letters-area').hidden = true;
+    $('memories-area').hidden = false;
+    $('letters-tab').setAttribute('aria-pressed', 'false');
+    $('memories-tab').setAttribute('aria-pressed', 'true');
+    status('');
+  });
+  $('new-letter').addEventListener('click', () => {
+    if (busy || !canDiscard()) return;
+    discardLetterDraft();
+    letterDraftId = crypto.randomUUID();
+    $('letter-title').value = '';
+    $('letter-text').value = '';
+    $('letter-links').value = '';
+    $('letter-placeholder').hidden = true;
+    $('letter-content').hidden = false;
+    $('letter-view').hidden = true;
+    $('letter-editor').hidden = false;
+    renderLetterEditor();
+    status('');
+    $('letter-title').focus();
+  });
+  $('edit-letter').addEventListener('click', () => {
+    letterDraftId = letterCurrent.id;
+    letterDraftPhotos = [...letterCurrent.photos];
+    $('letter-title').value = letterCurrent.title;
+    $('letter-text').value = letterCurrent.text;
+    $('letter-links').value = letterCurrent.links.join('\n');
+    $('letter-view').hidden = true;
+    $('letter-editor').hidden = false;
+    renderLetterEditor();
+    $('letter-text').focus();
+  });
+  $('cancel-letter').addEventListener('click', () => { if (!busy && canDiscard()) { discardLetterDraft(); status(''); } });
+  for (const id of ['letter-title', 'letter-text', 'letter-links']) {
+    $(id).addEventListener('input', () => { letterDirty = true; });
+  }
+  $('letter-photos').addEventListener('change', (event) => {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    uploadPhotos(files, letterDraftId, true, letterDraftPhotos, renderLetterEditor, () => { letterDirty = true; });
+  });
+  $('save-letter').addEventListener('click', async () => {
+    if (busy || !letterDraftId) return;
+    setBusy(true, 'Saving your letter…');
+    try {
+      const title = $('letter-title').value;
+      const text = $('letter-text').value;
+      const links = $('letter-links').value.split('\n').map((link) => link.trim()).filter(Boolean);
+      if (!title.trim() && !text.trim() && !links.length && !letterDraftPhotos.length) throw new Error('Add some text, a photo, or a link before saving.');
+      if (links.length > 50 || links.some((link) => {
+        try { return link.length > 2048 || !['http:', 'https:'].includes(new URL(link).protocol); }
+        catch { return true; }
+      })) throw new Error('Enter up to 50 valid http or https links, one per line.');
+      const letter = await api({ action: 'letter-save', id: letterDraftId, title, text, links, photos: letterDraftPhotos.map((photo) => photo.id) });
+      const kept = new Set(letterDraftPhotos.map((photo) => photo.url));
+      revokePhotos((letterCurrent?.photos || []).filter((photo) => !kept.has(photo.url)));
+      letterCurrent = { ...letter, photos: [...letterDraftPhotos] };
+      letterDraftPhotos = [];
+      letterDraftId = '';
+      letterDirty = false;
+      letters = letters.filter((item) => item.id !== letter.id);
+      letters.push({ id: letter.id, title: letter.title, createdAt: letter.createdAt, updatedAt: letter.updatedAt });
+      letters.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
+      renderLetter();
+      status('Letter saved.');
+    } catch (error) { status(error.message); }
+    finally { setBusy(false); }
+  });
   $('signout').addEventListener('click', () => {
     if (!canDiscard()) return;
     if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
     token = '';
     discardDraft();
+    resetLetters();
     revokePhotos(current.photos);
     current = { text: '', photos: [] };
     entries = new Map();
@@ -390,7 +604,7 @@
   $('lightbox-close').addEventListener('click', () => $('lightbox').close());
   $('photo-previous').addEventListener('click', () => movePhoto(-1));
   $('photo-next').addEventListener('click', () => movePhoto(1));
-  $('lightbox').addEventListener('close', () => $('lightbox-image').removeAttribute('src'));
+  $('lightbox').addEventListener('close', () => { $('lightbox-image').removeAttribute('src'); lightboxPhotos = []; });
   $('lightbox').addEventListener('keydown', (event) => {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
@@ -411,31 +625,35 @@
   });
   $('cancel-edit').addEventListener('click', () => { if (canDiscard()) discardDraft(); });
   $('entry').addEventListener('input', () => { dirty = true; });
-  $('photos').addEventListener('change', async (event) => {
-    const files = Array.from(event.target.files);
-    event.target.value = '';
+  async function uploadPhotos(files, scope, letter, photos, render, markDirty) {
     if (!files.length) return;
     setBusy(true, 'Uploading photos…');
     let uploaded = 0;
     try {
-      if (draftPhotos.length + files.length > 100) throw new Error('A memory can contain at most 100 photos.');
+      if (photos.length + files.length > 100) throw new Error('An entry can contain at most 100 photos.');
       if (files.some((file) => !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type) || file.size === 0 || file.size > 10 * 1024 * 1024)) {
         throw new Error('Choose non-empty JPEG, PNG, WebP or GIF photos up to 10 MB each.');
       }
       for (const file of files) {
         const id = crypto.randomUUID();
-        const response = await fetch(`/reminisce/api/photos/${selected}/${id}`, {
+        const type = letter ? 'letter-photos' : 'photos';
+        const response = await fetch(`/reminisce/api/${type}/${scope}/${id}`, {
           method: 'PUT', headers: { 'Content-Type': file.type, Authorization: `Bearer ${token}` }, body: file,
         });
         if (!response.ok) throw new Error('Photo upload failed.');
-        draftPhotos.push({ id, url: URL.createObjectURL(file) });
+        photos.push({ id, url: URL.createObjectURL(file) });
         uploaded++;
-        dirty = true;
-        renderEditor();
+        markDirty();
+        render();
       }
-      status('Photos added. Save the memory to keep them.');
+      status(`Photos added. Save the ${letter ? 'letter' : 'memory'} to keep them.`);
     } catch (error) { status(uploaded ? `${error.message} ${uploaded} photo${uploaded === 1 ? '' : 's'} added; save to keep them.` : error.message); }
     finally { setBusy(false); }
+  }
+  $('photos').addEventListener('change', (event) => {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    uploadPhotos(files, selected, false, draftPhotos, renderEditor, () => { dirty = true; });
   });
   $('save').addEventListener('click', async () => {
     setBusy(true, 'Saving memory…');
@@ -462,6 +680,6 @@
     finally { setBusy(false); }
   });
   window.addEventListener('beforeunload', (event) => {
-    if (dirty || busy) { event.preventDefault(); event.returnValue = ''; }
+    if (dirty || letterDirty || busy) { event.preventDefault(); event.returnValue = ''; }
   });
 })();

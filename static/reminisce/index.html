@@ -29,6 +29,11 @@
       <p class="gate-footnote">Private by nature, yours to revisit.</p>
     </section>
     <div id="app" class="workspace" hidden>
+      <nav class="workspace-nav" aria-label="Private sections">
+        <button id="memories-tab" class="workspace-tab" type="button" aria-pressed="true">Memories</button>
+        <button id="letters-tab" class="workspace-tab" type="button" aria-pressed="false">Letters to my son</button>
+      </nav>
+      <div id="memories-area">
       <div class="page-heading">
         <div><p class="eyebrow"><span aria-hidden="true">✳</span> YOUR PERSONAL ARCHIVE</p><h1>A life, <em>remembered.</em></h1><p class="page-subtitle">A little collection of the moments that make up your days.</p></div>
         <button id="today" class="today-button" type="button">Today <span aria-hidden="true">↗</span></button>
@@ -84,6 +89,45 @@
     <p id="dialog-status" role="status" aria-live="polite"></p>
   </section>
       </div>
+      </div>
+      <section id="letters-area" hidden aria-labelledby="letters-heading">
+        <div class="page-heading">
+          <div><p class="eyebrow"><span aria-hidden="true">✳</span> WORDS TO KEEP</p><h1 id="letters-heading">Letters <em>to my son.</em></h1><p class="page-subtitle">A private collection of thoughts, pictures, and links.</p></div>
+          <button id="new-letter" class="primary-button" type="button">Write a letter <span aria-hidden="true">＋</span></button>
+        </div>
+        <div class="letters-layout">
+          <nav class="letters-list-shell" aria-label="Saved letters">
+            <p class="calendar-label">YOUR LETTERS</p>
+            <div id="letters-list"></div>
+            <p id="letters-empty" class="archive-empty" hidden>No letters yet. Write one whenever you're ready.</p>
+          </nav>
+          <section class="letter-panel" aria-label="Selected letter">
+            <p id="letter-placeholder" class="panel-placeholder">Choose a letter to read, or start a new one.</p>
+            <div id="letter-content" hidden>
+              <div id="letter-view">
+                <p id="letter-date" class="calendar-label"></p>
+                <h2 id="letter-heading"></h2>
+                <div id="letter-view-gallery" class="view-gallery"></div>
+                <p id="letter-view-text" class="memory-text"></p>
+                <div id="letter-view-links"></div>
+                <button id="edit-letter" class="primary-button" type="button">Edit letter <span aria-hidden="true">↗</span></button>
+              </div>
+              <div id="letter-editor" hidden>
+                <label for="letter-title">Title</label>
+                <input id="letter-title" class="letter-input" type="text" maxlength="200" placeholder="Give this letter a title">
+                <label for="letter-text">Your letter</label>
+                <textarea id="letter-text" maxlength="200000" placeholder="Write what you'd like him to know..."></textarea>
+                <label for="letter-links">Links <span class="hint">One http or https link per line</span></label>
+                <textarea id="letter-links" class="letter-links-input" placeholder="https://example.com"></textarea>
+                <div class="upload-row"><label for="letter-photos" class="upload-label">+ Add photos</label><input id="letter-photos" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple><span class="hint">Choose multiple photos · up to 10 MB each</span></div>
+                <div id="letter-gallery" class="edit-gallery"></div>
+                <div class="editor-actions"><button id="save-letter" class="primary-button" type="button">Save letter <span aria-hidden="true">✓</span></button><button id="cancel-letter" class="text-button" type="button">Cancel</button></div>
+              </div>
+            </div>
+            <p id="letter-status" role="status" aria-live="polite"></p>
+          </section>
+        </div>
+      </section>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
   </main>
